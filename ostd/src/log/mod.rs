@@ -111,6 +111,7 @@ mod bridge;
 mod level;
 mod logger;
 mod macros;
+mod site;
 
 use self::bridge::LogCrateBridge;
 pub use self::{
@@ -118,6 +119,7 @@ pub use self::{
     logger::{
         __write_log_record, Log, Record, STATIC_MAX_LEVEL, inject_logger, max_level, set_max_level,
     },
+    site::{LogSite, sites},
 };
 use crate::boot::EarlyCmdline;
 

@@ -115,7 +115,12 @@ macro_rules! log {
         // elimination so that log calls above `STATIC_MAX_LEVEL` are
         // removed entirely.
         const __LEVEL: $crate::log::Level = $level;
-        if $crate::log_enabled!(__LEVEL) {
+        #[used]
+        #[unsafe(link_section = ".log_sites")]
+        static __SITE: $crate::log::LogSite = $crate::log::LogSite::new(
+            module_path!(), file!(), line!(), __LEVEL,
+        );
+        if __SITE.enabled() {
             $crate::log::__write_log_record(&$crate::log::Record::new(
                 __LEVEL,
                 __log_prefix!(),
