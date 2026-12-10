@@ -25,10 +25,10 @@ static int find_debug_site(void)
 
 	char *line = NULL;
 	size_t capacity = 0;
-	char path[512], state[8];
+	char path[512], state[9];
 	int found = 0;
 	while (getline(&line, &capacity, file) != -1) {
-		if (sscanf(line, "%u %511s %511s %7s", &site_id, path,
+		if (sscanf(line, "%u %511s %511s %8s", &site_id, path,
 			   site_module, state) == 4) {
 			found = 1;
 			break;
@@ -52,10 +52,10 @@ static int expect_state(unsigned id, const char *expected)
 	char *line = NULL;
 	size_t capacity = 0;
 	unsigned found;
-	char state[8];
+	char state[9];
 	int matched = 0;
 	while (getline(&line, &capacity, file) != -1) {
-		if (sscanf(line, "%u %*s %*s %7s", &found, state) == 2 &&
+		if (sscanf(line, "%u %*s %*s %8s", &found, state) == 2 &&
 		    found == id) {
 			matched = strcmp(state, expected) == 0;
 			break;
@@ -123,8 +123,12 @@ END_TEST()
 FN_TEST(dynamic_debug_control_changes_site_state)
 {
 	TEST_SUCC(find_debug_site());
-	TEST_SUCC(set_site_state("+p", "+p"));
-	TEST_SUCC(set_site_state("-p", "-p"));
+	TEST_SUCC(set_site_state("=_", "=_"));
+	TEST_SUCC(set_site_state("+ptmfsld", "=pmfsltd"));
+	TEST_SUCC(set_site_state("-p", "=mfsltd"));
+	TEST_SUCC(set_site_state("+p", "=pmfsltd"));
+	TEST_SUCC(set_site_state("=f", "=f"));
+	TEST_SUCC(set_site_state("=p", "=p"));
 	TEST_SUCC(set_site_state("=_", "=_"));
 }
 END_TEST()
@@ -133,6 +137,7 @@ FN_TEST(dynamic_debug_control_rejects_malformed_command)
 {
 	int fd = TEST_SUCC(open(CONTROL, O_WRONLY));
 	TEST_ERRNO(write(fd, "bogus x +p", 10), EINVAL);
+	TEST_ERRNO(write(fd, "line 1 +z", 9), EINVAL);
 	TEST_SUCC(close(fd));
 }
 END_TEST()
@@ -165,7 +170,8 @@ FN_TEST(dynamic_debug_control_restricts_unprivileged_writes)
 		_exit(errno == EACCES || errno == EPERM ? 0 : 1);
 	}
 	int status;
-	TEST_RES(waitpid(child, &status, 0),
-		 _ret == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+	TEST_RES(waitpid(child, &status, 0), _ret == child &&
+						     WIFEXITED(status) &&
+						     WEXITSTATUS(status) == 0);
 }
 END_TEST()

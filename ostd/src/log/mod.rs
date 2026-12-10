@@ -118,8 +118,9 @@ pub use self::{
     level::{Level, LevelFilter},
     logger::{
         __write_log_record, Log, Record, STATIC_MAX_LEVEL, inject_logger, max_level, set_max_level,
+        update_debug_flags,
     },
-    site::{LogSite, sites},
+    site::{DebugFlags, LogSite, sites},
 };
 use crate::boot::EarlyCmdline;
 

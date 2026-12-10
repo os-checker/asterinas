@@ -3,7 +3,7 @@
 //! Minimal runtime control for statically registered Debug log sites.
 
 use aster_util::printer::VmPrinter;
-use ostd::log::sites;
+use ostd::log::{DebugFlags, sites, update_debug_flags};
 
 use crate::{
     fs::{
@@ -53,14 +53,10 @@ impl ProcFileOps for ControlOps {
         let mut out = VmPrinter::new_skip(writer, offset);
         for (id, site) in sites().iter().enumerate() {
             if site.is_debug() {
-                let state = match site.state() {
-                    1 => "+p",
-                    2 => "-p",
-                    _ => "=_",
-                };
+                let flags = site.flags();
                 writeln!(
                     out,
-                    "{id} {}:{} {} {state}",
+                    "{id} {}:{} {} ={flags}",
                     site.file(),
                     site.line(),
                     site.module()
@@ -101,10 +97,15 @@ impl ProcFileOps for ControlOps {
         if parts.next().is_some() {
             return Err(errno!(EINVAL, "extra command tokens"));
         }
-        let state = match action {
-            "+p" => 1,
-            "-p" => 2,
-            "=_" => 0,
+        let (operator, letters) = action
+            .split_at_checked(1)
+            .ok_or_else(|| errno!(EINVAL, "invalid action"))?;
+        let flags = DebugFlags::from_letters(letters)
+            .ok_or_else(|| errno!(EINVAL, "invalid dynamic debug flags"))?;
+        let (clear, set) = match operator {
+            "+" => (DebugFlags::empty(), flags),
+            "-" => (flags, DebugFlags::empty()),
+            "=" => (DebugFlags::all(), flags),
             _ => return Err(errno!(EINVAL, "invalid action")),
         };
         if !matches!(key, "module" | "file" | "line") {
@@ -134,11 +135,12 @@ impl ProcFileOps for ControlOps {
                     _ => Some(site.line()) == line,
                 }
         };
-        if !sites().iter().any(matches) {
+        let selected: Vec<_> = sites().iter().filter(|site| matches(site)).collect();
+        if selected.is_empty() {
             return Err(errno!(ENOENT, "no matching log sites"));
         }
-        for site in sites().iter().filter(|site| matches(site)) {
-            site.set_state(state);
+        if !update_debug_flags(&selected, clear, set) {
+            return Err(errno!(EINVAL, "Debug logging is disabled by the log level"));
         }
         Ok(len)
     }
