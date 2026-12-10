@@ -145,9 +145,9 @@ END_TEST()
 FN_TEST(dynamic_debug_control_rejects_oversized_command)
 {
 	int fd = TEST_SUCC(open(CONTROL, O_WRONLY));
-	char too_long[257];
+	char too_long[4096];
 	memset(too_long, 'x', sizeof(too_long));
-	TEST_ERRNO(write(fd, too_long, sizeof(too_long)), EINVAL);
+	TEST_ERRNO(write(fd, too_long, sizeof(too_long)), E2BIG);
 	TEST_SUCC(close(fd));
 }
 END_TEST()
