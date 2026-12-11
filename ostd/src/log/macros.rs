@@ -63,12 +63,60 @@ macro_rules! info {
     ($($arg:tt)+) => { $crate::log!($crate::log::Level::Info, $($arg)+) };
 }
 
-/// Logs a message at the [`Debug`] level.
+/// Logs a message at the [`Debug`] level through a Dynamic Debug site.
 ///
 /// [`Debug`]: crate::log::Level::Debug
 #[macro_export]
 macro_rules! debug {
-    ($($arg:tt)+) => { $crate::log!($crate::log::Level::Debug, $($arg)+) };
+    ($($arg:tt)+) => {{
+        #[used]
+        #[unsafe(link_section = ".log_sites")]
+        static __SITE: $crate::log::LogSite = $crate::log::LogSite::new(
+            module_path!(), file!(), line!(),
+        );
+        #[cfg(target_arch = "x86_64")]
+        let enabled = if const {
+            $crate::log::__native_debug_site(::core::module_path!())
+                && $crate::log::STATIC_MAX_LEVEL.is_enabled($crate::log::Level::Debug)
+        } {
+            // Syscall entry points run in task context and cannot be entered by
+            // NMI, machine check, or the patch rendezvous.
+            'branch: {
+                // SAFETY: Both instructions preserve registers, flags and stack.
+                // The compiler knows both successors. The table refers only to
+                // this slot, its label and the macro's own static descriptor.
+                unsafe {
+                    ::core::arch::asm!(
+                        "2: .byte 0x0f, 0x1f, 0x44, 0, 0",
+                        ".pushsection .code_patch_branches, \"a\", @progbits",
+                        ".balign 4",
+                        ".long 2b - .",
+                        ".long {on} - .",
+                        ".long {key} - .",
+                        ".popsection",
+                        on = label { break 'branch true },
+                        key = sym __SITE,
+                        options(nostack, preserves_flags),
+                    );
+                }
+                false
+            }
+        } else {
+            __SITE.enabled()
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let enabled = __SITE.enabled();
+        if enabled {
+            $crate::log::__write_log_record(&$crate::log::Record::new(
+                $crate::log::Level::Debug,
+                __log_prefix!(),
+                format_args!($($arg)+),
+                module_path!(),
+                file!(),
+                line!(),
+            ));
+        }
+    }};
 }
 
 /// Returns `true` if a message at the given level would be logged.
@@ -90,7 +138,8 @@ macro_rules! log_enabled {
 /// Logs a message at the given level.
 ///
 /// This is the core logging macro.
-/// All level-specific macros delegate to it.
+/// Uses the compile-time and global log filters, including for `Level::Debug`.
+/// Use [`debug!`](crate::debug!) to register a Dynamic Debug site.
 ///
 /// The macro references a bare `__log_prefix!()` which resolves at
 /// the call site via Rust's textual macro scoping.
@@ -115,12 +164,7 @@ macro_rules! log {
         // elimination so that log calls above `STATIC_MAX_LEVEL` are
         // removed entirely.
         const __LEVEL: $crate::log::Level = $level;
-        #[used]
-        #[unsafe(link_section = ".log_sites")]
-        static __SITE: $crate::log::LogSite = $crate::log::LogSite::new(
-            module_path!(), file!(), line!(), __LEVEL,
-        );
-        if __SITE.enabled() {
+        if $crate::log_enabled!(__LEVEL) {
             $crate::log::__write_log_record(&$crate::log::Record::new(
                 __LEVEL,
                 __log_prefix!(),

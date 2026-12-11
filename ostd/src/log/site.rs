@@ -9,7 +9,7 @@ use core::{
 
 use bitflags::bitflags;
 
-use super::{Level, STATIC_MAX_LEVEL, max_level};
+use super::{Level, STATIC_MAX_LEVEL};
 
 bitflags! {
     /// Dynamic Debug flags stored at a log site.
@@ -71,24 +71,22 @@ impl fmt::Display for DebugFlags {
     }
 }
 
-/// A compiled logging call site with independent Dynamic Debug flags.
+/// A compiled `debug!` call site with independent Dynamic Debug flags.
 #[repr(C)]
 pub struct LogSite {
     module: &'static str,
     file: &'static str,
     line: u32,
-    level: Level,
     state: AtomicU8,
 }
 
 impl LogSite {
     #[doc(hidden)]
-    pub const fn new(module: &'static str, file: &'static str, line: u32, level: Level) -> Self {
+    pub const fn new(module: &'static str, file: &'static str, line: u32) -> Self {
         Self {
             module,
             file,
             line,
-            level,
             state: AtomicU8::new(0),
         }
     }
@@ -105,10 +103,6 @@ impl LogSite {
     pub fn line(&self) -> u32 {
         self.line
     }
-    /// Returns whether this is a Debug site.
-    pub fn is_debug(&self) -> bool {
-        self.level == Level::Debug
-    }
     /// Returns the site's current Dynamic Debug flags.
     #[inline]
     pub fn flags(&self) -> DebugFlags {
@@ -122,16 +116,11 @@ impl LogSite {
     /// Returns whether the call site currently permits emission.
     #[inline]
     pub fn enabled(&self) -> bool {
-        STATIC_MAX_LEVEL.is_enabled(self.level)
-            && if self.is_debug() {
-                self.flags().contains(DebugFlags::PRINT)
-            } else {
-                max_level().is_enabled(self.level)
-            }
+        STATIC_MAX_LEVEL.is_enabled(Level::Debug) && self.flags().contains(DebugFlags::PRINT)
     }
 }
 
-/// Returns all statically registered call sites, including sites never executed.
+/// Returns all statically registered `debug!` call sites, including sites never executed.
 pub fn sites() -> &'static [LogSite] {
     unsafe extern "C" {
         fn __log_sites_start();

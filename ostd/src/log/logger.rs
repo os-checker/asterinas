@@ -14,7 +14,7 @@ use super::{
     bridge::sync_log_crate_max_level,
     site::{DebugFlags, LogSite, sites},
 };
-use crate::sync::{LocalIrqDisabled, SpinLock};
+use crate::sync::Mutex;
 
 static LOGGER: Once<&'static dyn Log> = Once::new();
 
@@ -170,20 +170,26 @@ static DYNAMIC_MAX_LEVEL: AtomicU8 = {
 };
 
 // Serializes global level changes and control-file updates. Log readers do not take it.
-static LOG_CONFIG_LOCK: SpinLock<(), LocalIrqDisabled> = SpinLock::new(());
+static LOG_CONFIG_LOCK: Mutex<()> = Mutex::new(());
 
 /// Sets the runtime maximum log level, clamped to [`STATIC_MAX_LEVEL`].
 ///
 /// Every call resets the print flag of all Debug sites to the requested level,
 /// including when the level is unchanged. Other flags are preserved. It also updates the third-party `log` crate's max level.
-/// Log readers can observe an update in progress. Call from boot or task
-/// context, outside NMI and machine-check handlers.
+/// Log readers can observe an update in progress. Call from task context with
+/// local interrupts enabled.
 pub fn set_max_level(filter: LevelFilter) {
-    let filter = filter.min(STATIC_MAX_LEVEL);
     let _guard = LOG_CONFIG_LOCK.lock();
+    #[cfg(target_arch = "x86_64")]
+    crate::static_key::update(|_| Some(filter.min(STATIC_MAX_LEVEL).is_enabled(Level::Debug)));
+    store_max_level(filter);
+}
+
+pub(super) fn store_max_level(filter: LevelFilter) {
+    let filter = filter.min(STATIC_MAX_LEVEL);
     let debug_enabled = filter.is_enabled(Level::Debug);
 
-    for site in sites().iter().filter(|site| site.is_debug()) {
+    for site in sites() {
         let mut flags = site.flags();
         flags.set(DebugFlags::PRINT, debug_enabled);
         site.set_flags(flags);
@@ -194,16 +200,12 @@ pub fn set_max_level(filter: LevelFilter) {
 
 /// Clears and then sets the specified flags on the selected Debug sites.
 ///
-/// Returns false without changing any sites if the selection contains a non-Debug
-/// site, or if enabling Debug is blocked by the compile-time filter or global Off.
+/// Returns false without changing any sites if enabling Debug is blocked by
+/// the compile-time filter or global Off.
 /// Updates are serialized with [`set_max_level`]. Log readers can still observe a
 /// mixture of old and new values across sites during an update. Call from task
 /// context, outside NMI and machine-check handlers.
 pub fn update_debug_flags(sites: &[&LogSite], clear: DebugFlags, set: DebugFlags) -> bool {
-    if sites.iter().any(|site| !site.is_debug()) {
-        return false;
-    }
-
     let _guard = LOG_CONFIG_LOCK.lock();
     if set.contains(DebugFlags::PRINT)
         && (!STATIC_MAX_LEVEL.is_enabled(Level::Debug) || max_level() == LevelFilter::Off)
@@ -211,6 +213,14 @@ pub fn update_debug_flags(sites: &[&LogSite], clear: DebugFlags, set: DebugFlags
         return false;
     }
 
+    #[cfg(target_arch = "x86_64")]
+    crate::static_key::update(|key| {
+        let site = sites
+            .iter()
+            .copied()
+            .find(|site| core::ptr::from_ref(*site).addr() == key)?;
+        Some((site.flags().difference(clear) | set).contains(DebugFlags::PRINT))
+    });
     for site in sites {
         site.set_flags(site.flags().difference(clear) | set);
     }

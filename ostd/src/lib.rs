@@ -45,6 +45,8 @@ pub mod panic;
 pub mod power;
 pub mod prelude;
 pub mod smp;
+#[cfg(target_arch = "x86_64")]
+mod static_key;
 pub mod sync;
 pub mod task;
 pub mod timer;

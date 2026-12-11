@@ -136,20 +136,17 @@ fn execute_commands(bytes: &[u8], mut apply: impl FnMut(Command<'_>) -> Result<(
 fn select_sites<'a>(catalog: &'a [LogSite], selector: Selector<'_>) -> Vec<&'a LogSite> {
     catalog
         .iter()
-        .filter(|site| {
-            site.is_debug()
-                && match selector {
-                    Selector::Module(value) => value
-                        .strip_suffix('*')
-                        .map_or(site.module() == value, |prefix| {
-                            site.module().starts_with(prefix)
-                        }),
-                    Selector::File(value) => value.strip_suffix('*').map_or(
-                        site.file() == value || site.file().rsplit('/').next() == Some(value),
-                        |prefix| site.file().starts_with(prefix),
-                    ),
-                    Selector::Line(line) => site.line() == line,
-                }
+        .filter(|site| match selector {
+            Selector::Module(value) => value
+                .strip_suffix('*')
+                .map_or(site.module() == value, |prefix| {
+                    site.module().starts_with(prefix)
+                }),
+            Selector::File(value) => value.strip_suffix('*').map_or(
+                site.file() == value || site.file().rsplit('/').next() == Some(value),
+                |prefix| site.file().starts_with(prefix),
+            ),
+            Selector::Line(line) => site.line() == line,
         })
         .collect()
 }
@@ -164,16 +161,14 @@ impl ProcFileOps for ControlOps {
     fn read_at(&self, offset: usize, writer: &mut VmWriter) -> Result<usize> {
         let mut out = VmPrinter::new_skip(writer, offset);
         for (id, site) in sites().iter().enumerate() {
-            if site.is_debug() {
-                let flags = site.flags();
-                writeln!(
-                    out,
-                    "{id} {}:{} {} ={flags}",
-                    site.file(),
-                    site.line(),
-                    site.module()
-                )?;
-            }
+            let flags = site.flags();
+            writeln!(
+                out,
+                "{id} {}:{} {} ={flags}",
+                site.file(),
+                site.line(),
+                site.module()
+            )?;
         }
         Ok(out.bytes_written())
     }
@@ -253,18 +248,17 @@ mod tests {
     #[ktest]
     fn select_matching_sites() {
         let catalog = [
-            LogSite::new("core::net", "src/net/accept.rs", 19, Level::Debug),
-            LogSite::new("core::net", "src/net/accept.rs", 31, Level::Debug),
-            LogSite::new("core::net::tcp", "src/net/tcp.rs", 19, Level::Debug),
-            LogSite::new("core::net", "src/net/accept.rs", 19, Level::Info),
-            LogSite::new("core::network", "src/network/accept.rs", 8, Level::Debug),
+            LogSite::new("core::net", "src/net/accept.rs", 19),
+            LogSite::new("core::net", "src/net/accept.rs", 31),
+            LogSite::new("core::net::tcp", "src/net/tcp.rs", 19),
+            LogSite::new("core::network", "src/network/accept.rs", 8),
         ];
 
         for (selector, expected) in [
             (Selector::Module("core::net"), &[0, 1][..]),
             (Selector::Module("core::net::*"), &[2][..]),
             (Selector::File("src/net/accept.rs"), &[0, 1][..]),
-            (Selector::File("accept.rs"), &[0, 1, 4][..]),
+            (Selector::File("accept.rs"), &[0, 1, 3][..]),
             (Selector::File("src/net/*"), &[0, 1, 2][..]),
             (Selector::Line(19), &[0, 2][..]),
         ] {
