@@ -111,13 +111,16 @@ mod bridge;
 mod level;
 mod logger;
 mod macros;
+mod site;
 
 use self::bridge::LogCrateBridge;
 pub use self::{
     level::{Level, LevelFilter},
     logger::{
         __write_log_record, Log, Record, STATIC_MAX_LEVEL, inject_logger, max_level, set_max_level,
+        update_debug_flags,
     },
+    site::{DebugFlags, LogSite, sites},
 };
 use crate::boot::EarlyCmdline;
 
@@ -126,7 +129,24 @@ use crate::boot::EarlyCmdline;
 /// Sets the runtime max level from [`EarlyCmdline::log_level`] and
 /// registers the `log` crate bridge.
 pub(crate) fn init(early_cmdline: &EarlyCmdline) {
-    set_max_level(early_cmdline.log_level);
+    #[cfg(target_arch = "x86_64")]
+    crate::static_key::init_on_bsp(
+        early_cmdline
+            .log_level
+            .min(STATIC_MAX_LEVEL)
+            .is_enabled(Level::Debug),
+    );
+    logger::store_max_level(early_cmdline.log_level);
     static BRIDGE: LogCrateBridge = LogCrateBridge;
     let _ = ::log::set_logger(&BRIDGE);
+}
+
+/// Selects sites audited against the patcher, NMI, machine check and panic paths.
+///
+/// The two Debug sites in this module are in the bodies of the chdir and
+/// fchdir syscall handlers. Shared filesystem helpers remain on the flag path.
+#[cfg(target_arch = "x86_64")]
+#[doc(hidden)]
+pub const fn __native_debug_site(module: &str) -> bool {
+    matches!(module.as_bytes(), b"aster_core::syscall::chdir")
 }
