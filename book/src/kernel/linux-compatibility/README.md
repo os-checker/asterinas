@@ -378,6 +378,43 @@ Here is the list of supported file systems:
 * Procfs
 * Ramfs
 
+### Dynamic Debug in procfs
+
+Read `/proc/dynamic_debug/control` to list registered `debug!` sites.
+Each row shows a boot-local ID, file and line, Rust module path,
+and flags (`p` enables printing and `=_` means no flags are set).
+Writing requires write permission and `CAP_SYS_ADMIN` in the initial user namespace.
+
+```sh
+control=/proc/dynamic_debug/control
+echo "+p" > "$control"                  # Enable all registered sites.
+echo "file chdir.rs -p" > "$control"   # Disable just this file.
+echo "-p" > "$control"                  # Disable all registered sites.
+```
+
+Asterinas supports a subset of Linux Dynamic Debug commands.
+Combine `module` (Rust module path), `file` (path or basename),
+and `line` (one positive decimal line number) in any order.
+Each selector can appear once and all must match.
+A trailing `*` matches a prefix of a full module or file path.
+Use `+` to add flags, `-` to remove them, or `=` to replace the set.
+Only `p` is set when the boot level enables Debug.
+Optional fields are the Rust module (`m`), best-effort function name (`f`),
+source path (`s`), line (`l`), thread ID (`t`) and a bounded stack trace (`d`).
+For example, `file chdir.rs =pmsl` enables printing with module and source location.
+Then `file chdir.rs -m` hides the module while keeping the source location.
+Source paths are relative to the OSDK project, with a basename fallback for external files.
+Interrupts show `<intr>` and tasks without a POSIX ID show `<kernel>`.
+Stack traces are unavailable in interrupts or with local interrupts disabled.
+
+These commands preserve the global log level.
+Setting that level to Off disables every site and prevents enabling sites.
+
+A write accepts up to 4095 bytes.
+Separate commands with newlines or semicolons.
+If a command fails, later commands still run.
+The write reports the last error and keeps successful changes.
+
 ## Sockets
 
 Here is the list of supported socket types:
