@@ -6,8 +6,10 @@
 
 pub(crate) mod cgroupfs;
 pub(crate) mod configfs;
+pub(crate) mod debugfs;
 pub(crate) mod devpts;
 pub mod devtmpfs;
+mod dynamic_debug;
 pub(crate) mod exfat;
 pub(crate) mod ext2;
 pub(crate) mod overlayfs;
@@ -20,6 +22,8 @@ pub(crate) mod virtiofs;
 
 pub(super) fn init() {
     sysfs::init();
+    debugfs::init();
+    dynamic_debug::init();
     procfs::init();
     cgroupfs::init();
     configfs::init();
