@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""Check the serial log of the procfs dynamic_debug.c regression."""
+"""Verify the messages emitted by the Dynamic Debug regression in qemu.log."""
 
 import re
 import sys
 from pathlib import Path
 
 
-def check(log):
-    log = re.sub(r"\x1b\[[0-9;]*m", "", log)
-    lines = re.findall(r"DEBUG\s*:\s*([^\r\n]*raw_fd = 9810[1-7][^\r\n]*)", log)
+def check(lines):
+    # Match only the descriptors reserved by dynamic_debug.c. Other tests and
+    # the guest assertion messages also print to this console.
+    ansi = re.compile(r"\x1b\[[0-9;]*m")
+    message = re.compile(r"\bDEBUG[ \t]*:[ \t]*(.*raw_fd = 9810[1-7]\b.*)")
     location = r"sys_fchdir:kernel/core/src/syscall/chdir\.rs:[1-9][0-9]*: "
     expected = [
         "raw_fd = 98101",
@@ -20,13 +22,24 @@ def check(log):
         r"\[[0-9]+\] raw_fd = 98106 \[stack: \[[0-9a-f]+(?:, [0-9a-f]+){0,11}\]\]",
         "raw_fd = 98107",
     ]
-    if len(lines) != len(expected):
-        raise SystemExit(f"unexpected Dynamic Debug messages: {lines}")
-    for pattern, line in zip(expected, lines):
-        if not re.fullmatch(pattern, line):
-            raise SystemExit(f"expected {pattern!r}, got {line!r}")
+    count = 0
+    for number, line in enumerate(lines, 1):
+        if "raw_fd" not in line:
+            continue
+        match = message.search(ansi.sub("", line.rstrip("\r\n")))
+        if not match:
+            continue
+        actual = match[1]
+        if count == len(expected):
+            raise SystemExit(f"line {number}: extra Debug message {actual!r}")
+        if not re.fullmatch(expected[count], actual):
+            raise SystemExit(f"line {number}: expected {expected[count]!r}, got {actual!r}")
+        count += 1
+    if count != len(expected):
+        raise SystemExit(f"missing Debug message matching {expected[count]!r}")
     print("Dynamic Debug output flags passed")
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]).read_text(errors="replace"))
+    with Path(sys.argv[1]).open(errors="replace") as log:
+        check(log)
