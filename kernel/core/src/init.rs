@@ -141,6 +141,7 @@ fn ap_idle_loop() {
 
 // The main function of the first (non-idle) kernel thread
 fn first_kthread() {
+    ostd::log::dynamic_debug::init();
     println!("Spawn the first kernel thread");
 
     let init_mnt_ns = MountNamespace::get_init_singleton();

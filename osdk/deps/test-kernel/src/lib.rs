@@ -41,6 +41,7 @@ fn main() {
 
         use ostd::power::{ExitCode, poweroff};
 
+        ostd::log::dynamic_debug::init();
         match run_ktests(
             get_ktest_test_whitelist().map(|s| s.iter().map(|s| s.to_string())),
             get_ktest_crate_whitelist(),
