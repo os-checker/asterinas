@@ -16,15 +16,15 @@ use crate::{
 };
 
 /// The privileged dynamic-debug control and per-open state snapshot.
-pub(super) struct DynamicDebugFileOps;
+pub(super) struct ControlFile;
 
-impl DynamicDebugFileOps {
+impl ControlFile {
     pub(super) fn new_inode(parent: Weak<dyn Inode>) -> Arc<dyn Inode> {
         ProcFile::new(Self, parent, mkmod!(u+rw))
     }
 }
 
-impl ProcFileOpsByHandle for DynamicDebugFileOps {
+impl ProcFileOpsByHandle for ControlFile {
     fn open(
         &self,
         access_mode: AccessMode,
@@ -35,7 +35,7 @@ impl ProcFileOpsByHandle for DynamicDebugFileOps {
             let mut text = String::new();
             use core::fmt::Write;
             for rule in snapshot.rules {
-                writeln!(text, "rule {} {}", rule.id(), rule.command()).unwrap();
+                writeln!(text, "rule {} {}", rule.id, rule.command).unwrap();
             }
             for site in snapshot.sites {
                 let descriptor = site.descriptor;
@@ -45,7 +45,7 @@ impl ProcFileOpsByHandle for DynamicDebugFileOps {
                     descriptor.file(),
                     descriptor.line(),
                     descriptor.module(),
-                    descriptor.function(),
+                    descriptor.func(),
                     if site.enabled { "+p" } else { "-p" }
                 )
                 .unwrap();
@@ -54,19 +54,19 @@ impl ProcFileOpsByHandle for DynamicDebugFileOps {
         } else {
             None
         };
-        Ok(Box::new(DynamicDebugHandle(snapshot)))
+        Ok(Box::new(ControlFileOps(snapshot)))
     }
 }
 
-struct DynamicDebugHandle(Option<String>);
+struct ControlFileOps(Option<String>);
 
-impl Pollable for DynamicDebugHandle {
+impl Pollable for ControlFileOps {
     fn poll(&self, mask: IoEvents, _poller: Option<&mut PollHandle>) -> IoEvents {
         (IoEvents::IN | IoEvents::OUT) & mask
     }
 }
 
-impl FileOps for DynamicDebugHandle {
+impl FileOps for ControlFileOps {
     fn read_at(
         &self,
         offset: usize,
@@ -101,7 +101,7 @@ impl FileOps for DynamicDebugHandle {
             .map_err(|(error, _)| error)?;
         let input = core::str::from_utf8(&bytes)
             .map_err(|_| errno!(EINVAL, "control request must be UTF-8"))?;
-        dynamic_debug::control(input).map_err(|error| match error {
+        dynamic_debug::write_control(input).map_err(|error| match error {
             ControlError::InvalidInput => errno!(EINVAL, "invalid dynamic debug command"),
             ControlError::LimitExceeded => errno!(E2BIG, "dynamic debug limit exceeded"),
             ControlError::RuleNotFound => errno!(ENOENT, "dynamic debug rule does not exist"),
@@ -119,7 +119,7 @@ impl FileOps for DynamicDebugHandle {
     }
 }
 
-impl PerOpenFileOps for DynamicDebugHandle {
+impl PerOpenFileOps for ControlFileOps {
     fn check_seekable(&self) -> Result<()> {
         Ok(())
     }

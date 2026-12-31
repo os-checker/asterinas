@@ -56,7 +56,7 @@ impl KernelDirOps {
         (
             "dynamic_debug",
             InodeType::File,
-            dynamic_debug::DynamicDebugFileOps::new_inode,
+            dynamic_debug::ControlFile::new_inode,
         ),
         ("domainname", InodeType::File, DomainnameFileOps::new_inode),
         ("hostname", InodeType::File, HostnameFileOps::new_inode),

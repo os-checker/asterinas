@@ -14,12 +14,19 @@ use crate::{
     sync::Mutex,
 };
 
+/// Extracts the enclosing function path from the macro's local marker.
+#[doc(hidden)]
+pub const fn func_name<T>(_: &T) -> &'static str {
+    let name = core::any::type_name::<T>();
+    name.split_at(name.len() - "::__marker".len()).0
+}
+
 /// A logical debug call site. Machine-code instances are owned by the backend.
 pub struct Descriptor {
     module: &'static str,
     file: &'static str,
     line: u32,
-    function: fn() -> &'static str,
+    func: &'static str,
     branch: Option<StaticBranchHandle>,
     enabled: AtomicBool,
 }
@@ -31,14 +38,14 @@ impl Descriptor {
         module: &'static str,
         file: &'static str,
         line: u32,
-        function: fn() -> &'static str,
+        func: &'static str,
         branch: Option<StaticBranchHandle>,
     ) -> Self {
         Self {
             module,
             file,
             line,
-            function,
+            func,
             branch,
             enabled: AtomicBool::new(false),
         }
@@ -57,8 +64,8 @@ impl Descriptor {
         self.line
     }
     /// Returns the containing Rust function, including its module path.
-    pub fn function(&self) -> &'static str {
-        (self.function)()
+    pub fn func(&self) -> &'static str {
+        self.func
     }
     /// Returns the committed effective state.
     pub fn enabled(&self) -> bool {
@@ -115,7 +122,7 @@ impl Update {
 /// Errors returned before publication of a debug-state transaction.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum UpdateError {
-    /// Dynamic debugging is disabled in this build or not initialized yet.
+    /// Dynamic debugging is not initialized yet.
     Unavailable,
     /// Updating requires a sleepable task context.
     InvalidContext,
@@ -206,26 +213,23 @@ fn apply_inner(updates: &[Update]) -> Result<(), UpdateError> {
 /// Until then, debug calls follow the global threshold. The inventory must
 /// already be populated and SMP initialization complete.
 pub fn init() {
-    #[cfg(feature = "dynamic_debug")]
-    {
-        check_update_context().expect("dynamic debug requires a sleepable task");
-        let _control = CONTROL.lock();
-        if is_ready() {
-            return;
-        }
-        DIRECTORY.call_once(|| {
-            let mut directory: Vec<_> = descriptors().collect();
-            directory.sort_unstable_by_key(|site| core::ptr::from_ref(*site) as usize);
-            directory.dedup_by(|a, b| core::ptr::eq(*a, *b));
-            directory
-        });
-        let enabled = crate::log::max_level().is_enabled(Level::Debug);
-        let updates: Vec<_> = descriptors()
-            .map(|site| Update::new(site, enabled))
-            .collect();
-        apply_inner(&updates).expect("initial dynamic debug state is invalid");
-        READY.store(true, Ordering::Release);
+    check_update_context().expect("dynamic debug requires a sleepable task");
+    let _control = CONTROL.lock();
+    if is_ready() {
+        return;
     }
+    DIRECTORY.call_once(|| {
+        let mut directory: Vec<_> = descriptors().collect();
+        directory.sort_unstable_by_key(|site| core::ptr::from_ref(*site) as usize);
+        directory.dedup_by(|a, b| core::ptr::eq(*a, *b));
+        directory
+    });
+    let enabled = crate::log::max_level().is_enabled(Level::Debug);
+    let updates: Vec<_> = descriptors()
+        .map(|site| Update::new(site, enabled))
+        .collect();
+    apply_inner(&updates).expect("initial dynamic debug state is invalid");
+    READY.store(true, Ordering::Release);
 }
 
 /// Callback used to recompute rule-derived states when the global level changes.
@@ -253,7 +257,6 @@ pub(crate) fn update_level(level: LevelFilter) -> Result<(), UpdateError> {
     }
 }
 
-#[cfg(feature = "dynamic_debug")]
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __dynamic_debug {
@@ -281,33 +284,18 @@ macro_rules! __dynamic_debug {
     (@register $site:ident, $level:expr, $branch:expr) => {
         const __REGISTER: bool = matches!($level, $crate::log::Level::Debug)
             && $crate::log::STATIC_MAX_LEVEL.is_enabled($crate::log::Level::Debug);
-        fn __function_name() -> &'static str {
-            fn __marker() {}
-            ::core::any::type_name_of_val(&__marker)
-                .strip_suffix("::__function_name::__marker").unwrap_or(module_path!())
-        }
+        fn __marker() {}
+        const __FUNC: &str = $crate::log::dynamic_debug::func_name(&__marker);
         // A constant-false branch does not remove an inventory submission.
         // Register an empty slice instead, without allocating a descriptor.
         static $site: [$crate::log::dynamic_debug::Descriptor; __REGISTER as usize] =
             [const { $crate::log::dynamic_debug::Descriptor::new(
-                module_path!(), file!(), line!(), __function_name, $branch,
+                module_path!(), file!(), line!(), __FUNC, $branch,
             ) }; __REGISTER as usize];
         $crate::log::dynamic_debug::inventory::submit! {
             $crate::log::dynamic_debug::Registration::new(&$site)
         }
     };
-}
-
-#[cfg(not(feature = "dynamic_debug"))]
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __dynamic_debug {
-    (@software $($arg:tt)+) => { $crate::debug!($($arg)+) };
-    ($level:expr, $($arg:tt)+) => {{
-        if $crate::log_enabled!($crate::log::Level::Debug) {
-            $crate::__dynamic_debug_emit!($($arg)+);
-        }
-    }};
 }
 
 #[doc(hidden)]
@@ -321,7 +309,7 @@ macro_rules! __dynamic_debug_emit {
     };
 }
 
-#[cfg(all(ktest, feature = "dynamic_debug"))]
+#[cfg(ktest)]
 mod test {
     use core::sync::atomic::AtomicUsize;
 
@@ -356,7 +344,7 @@ mod test {
     fn catalog_contains_only_debug_sites() {
         register_levels();
         let sites: Vec<_> = descriptors()
-            .filter(|site| site.function().ends_with("::register_levels"))
+            .filter(|site| site.func().ends_with("::register_levels"))
             .collect();
         assert_eq!(sites.len(), 2);
     }
@@ -364,7 +352,7 @@ mod test {
     #[ktest]
     fn patch_context_keeps_ipi_dispatch_selectable() {
         let site = descriptors()
-            .find(|site| site.function().ends_with("::do_inter_processor_call"))
+            .find(|site| site.func().ends_with("::do_inter_processor_call"))
             .unwrap();
         assert!(site.branch.is_none());
         let initial = site.enabled();
@@ -394,7 +382,7 @@ mod test {
 
     #[ktest]
     fn inline_site_shares_one_key_across_instances() {
-        let mut sites = descriptors().filter(|site| site.function().ends_with("::inline_site"));
+        let mut sites = descriptors().filter(|site| site.func().ends_with("::inline_site"));
         let site = sites.next().unwrap();
         assert!(sites.next().is_none());
         let initial = site.enabled();
@@ -413,7 +401,7 @@ mod test {
     #[ktest]
     fn disabled_sites_skip_argument_evaluation() {
         let sites: Vec<_> = descriptors()
-            .filter(|site| site.function().ends_with("::evaluate_arguments"))
+            .filter(|site| site.func().ends_with("::evaluate_arguments"))
             .collect();
         assert_eq!(sites.len(), 2);
         let restore: Vec<_> = sites
@@ -431,7 +419,7 @@ mod test {
             Err(UpdateError::InvalidDescriptor)
         );
         assert_eq!(sites[0].enabled(), initial);
-        static UNREGISTERED: Descriptor = Descriptor::new("test", "test", 1, || "test", None);
+        static UNREGISTERED: Descriptor = Descriptor::new("test", "test", 1, "test", None);
         assert_eq!(
             apply(&[
                 Update::new(sites[0], !initial),
