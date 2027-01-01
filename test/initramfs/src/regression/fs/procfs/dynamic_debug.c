@@ -63,8 +63,7 @@ static int snapshot_sites_match(const char *data, const char *state)
 
 FN_TEST(dynamic_debug_transactions)
 {
-	int fd = open(control_path, O_RDWR);
-	SKIP_TEST_IF(fd < 0);
+	int fd = CHECK(open(control_path, O_RDWR));
 	CHECK(close(fd));
 	char *initial = snapshot();
 	// Preserve an existing interactive debug session.
@@ -73,6 +72,16 @@ FN_TEST(dynamic_debug_transactions)
 		SKIP_TEST_IF(1);
 	}
 	free(initial);
+
+	TEST_SUCC(command("clear; file * +p; file * -p"));
+	char *batch_disabled = snapshot();
+	TEST_RES(snapshot_sites_match(batch_disabled, "-p"), _ret != 0);
+	free(batch_disabled);
+
+	TEST_SUCC(command("clear; file * -p; file * +p"));
+	char *batch_enabled = snapshot();
+	TEST_RES(snapshot_sites_match(batch_enabled, "+p"), _ret != 0);
+	free(batch_enabled);
 
 	TEST_SUCC(command("clear"));
 	TEST_SUCC(command("module aster_core* +p; func plain::function +p"));

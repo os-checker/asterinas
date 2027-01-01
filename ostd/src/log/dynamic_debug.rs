@@ -17,8 +17,18 @@ use crate::{
 /// Extracts the enclosing function path from the macro's local marker.
 #[doc(hidden)]
 pub const fn func_name<T>(_: &T) -> &'static str {
+    const SUFFIX: &str = "::__marker";
     let name = core::any::type_name::<T>();
-    name.split_at(name.len() - "::__marker".len()).0
+    let name_bytes = name.as_bytes();
+    let suffix_bytes = SUFFIX.as_bytes();
+    assert!(name_bytes.len() >= suffix_bytes.len());
+    let start = name_bytes.len() - suffix_bytes.len();
+    let mut i = 0;
+    while i < suffix_bytes.len() {
+        assert!(name_bytes[start + i] == suffix_bytes[i]);
+        i += 1;
+    }
+    name.split_at(start).0
 }
 
 /// A logical debug call site. Machine-code instances are owned by the backend.
@@ -120,7 +130,7 @@ impl Update {
 }
 
 /// Errors returned before publication of a debug-state transaction.
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UpdateError {
     /// Dynamic debugging is not initialized yet.
     Unavailable,
@@ -248,10 +258,12 @@ pub(crate) fn update_level(level: LevelFilter) -> Result<(), UpdateError> {
     if let Some(updater) = LEVEL_UPDATER.get() {
         updater(level)
     } else {
+        check_update_context()?;
+        let _control = CONTROL.lock();
         let updates: Vec<_> = descriptors()
             .map(|site| Update::new(site, level.is_enabled(Level::Debug)))
             .collect();
-        apply(&updates)?;
+        apply_inner(&updates)?;
         super::commit_max_level(level);
         Ok(())
     }

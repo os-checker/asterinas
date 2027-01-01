@@ -12,7 +12,7 @@
 /// [`Emerg`]: crate::log::Level::Emerg
 #[macro_export]
 macro_rules! emerg {
-    ($($arg:tt)+) => { $crate::log!($crate::log::Level::Emerg, $($arg)+) };
+    ($($arg:tt)+) => { $crate::log!(@static $crate::log::Level::Emerg, $($arg)+) };
 }
 
 /// Logs a message at the [`Alert`] level.
@@ -20,7 +20,7 @@ macro_rules! emerg {
 /// [`Alert`]: crate::log::Level::Alert
 #[macro_export]
 macro_rules! alert {
-    ($($arg:tt)+) => { $crate::log!($crate::log::Level::Alert, $($arg)+) };
+    ($($arg:tt)+) => { $crate::log!(@static $crate::log::Level::Alert, $($arg)+) };
 }
 
 /// Logs a message at the [`Crit`] level.
@@ -28,7 +28,7 @@ macro_rules! alert {
 /// [`Crit`]: crate::log::Level::Crit
 #[macro_export]
 macro_rules! crit {
-    ($($arg:tt)+) => { $crate::log!($crate::log::Level::Crit, $($arg)+) };
+    ($($arg:tt)+) => { $crate::log!(@static $crate::log::Level::Crit, $($arg)+) };
 }
 
 /// Logs a message at the [`Error`] level.
@@ -36,7 +36,7 @@ macro_rules! crit {
 /// [`Error`]: crate::log::Level::Error
 #[macro_export]
 macro_rules! error {
-    ($($arg:tt)+) => { $crate::log!($crate::log::Level::Error, $($arg)+) };
+    ($($arg:tt)+) => { $crate::log!(@static $crate::log::Level::Error, $($arg)+) };
 }
 
 /// Logs a message at the [`Warning`] level.
@@ -44,7 +44,7 @@ macro_rules! error {
 /// [`Warning`]: crate::log::Level::Warning
 #[macro_export]
 macro_rules! warn {
-    ($($arg:tt)+) => { $crate::log!($crate::log::Level::Warning, $($arg)+) };
+    ($($arg:tt)+) => { $crate::log!(@static $crate::log::Level::Warning, $($arg)+) };
 }
 
 /// Logs a message at the [`Notice`] level.
@@ -52,7 +52,7 @@ macro_rules! warn {
 /// [`Notice`]: crate::log::Level::Notice
 #[macro_export]
 macro_rules! notice {
-    ($($arg:tt)+) => { $crate::log!($crate::log::Level::Notice, $($arg)+) };
+    ($($arg:tt)+) => { $crate::log!(@static $crate::log::Level::Notice, $($arg)+) };
 }
 
 /// Logs a message at the [`Info`] level.
@@ -60,7 +60,7 @@ macro_rules! notice {
 /// [`Info`]: crate::log::Level::Info
 #[macro_export]
 macro_rules! info {
-    ($($arg:tt)+) => { $crate::log!($crate::log::Level::Info, $($arg)+) };
+    ($($arg:tt)+) => { $crate::log!(@static $crate::log::Level::Info, $($arg)+) };
 }
 
 /// Logs a message at the [`Debug`] level.
@@ -110,22 +110,28 @@ macro_rules! log_enabled {
 /// ```
 #[macro_export]
 macro_rules! log {
-    ($level:expr, $($arg:tt)+) => {{
-        // `const` is intentional: it enables compile-time dead code
-        // elimination so that log calls above `STATIC_MAX_LEVEL` are
-        // removed entirely.
-        const __LEVEL: $crate::log::Level = $level;
-        if matches!(__LEVEL, $crate::log::Level::Debug) {
-            $crate::__dynamic_debug!($level, $($arg)+);
-        } else if $crate::log_enabled!(__LEVEL) {
+    (@static $level:expr, $($arg:tt)+) => {{
+        const __STATIC_LEVEL: $crate::log::Level = $level;
+        if $crate::log_enabled!(__STATIC_LEVEL) {
             $crate::log::__write_log_record(&$crate::log::Record::new(
-                __LEVEL,
+                __STATIC_LEVEL,
                 __log_prefix!(),
                 format_args!($($arg)+),
                 module_path!(),
                 file!(),
                 line!(),
             ));
+        }
+    }};
+    ($level:expr, $($arg:tt)+) => {{
+        // `const` is intentional: it enables compile-time dead code
+        // elimination so that log calls above `STATIC_MAX_LEVEL` are
+        // removed entirely.
+        const __LEVEL: $crate::log::Level = $level;
+        if matches!(__LEVEL, $crate::log::Level::Debug) {
+            $crate::__dynamic_debug!(__LEVEL, $($arg)+);
+        } else {
+            $crate::log!(@static __LEVEL, $($arg)+);
         }
     }};
 }

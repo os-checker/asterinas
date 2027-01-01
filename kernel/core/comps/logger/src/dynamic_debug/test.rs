@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-use alloc::string::ToString;
+use alloc::{format, string::ToString};
 
 use ostd::prelude::*;
 
@@ -41,16 +41,44 @@ fn indexed_updates_match_full_rule_replay() {
     for step in 0..128 {
         let site = catalog.sites[step % catalog.sites.len()];
         let command = match step % 10 {
-            0 => normalize_command(&["file".into(), site.file().into(), "+p".into()]),
-            1 => normalize_command(&["module".into(), site.module().into(), "-p".into()]),
-            2 => normalize_command(&["func".into(), site.func().into(), "+p".into()]),
-            3 => normalize_command(&[
-                "file".into(),
-                site.file().into(),
-                "line".into(),
-                alloc::format!("{}-{}", site.line(), site.line()),
-                "-p".into(),
-            ]),
+            0 => format_rule(
+                &Selector {
+                    file: Some(FileSelector {
+                        pattern: site.file().into(),
+                        lines: None,
+                    }),
+                    module: None,
+                    function: None,
+                },
+                true,
+            ),
+            1 => format_rule(
+                &Selector {
+                    file: None,
+                    module: Some(site.module().into()),
+                    function: None,
+                },
+                false,
+            ),
+            2 => format_rule(
+                &Selector {
+                    file: None,
+                    module: None,
+                    function: Some(site.func().into()),
+                },
+                true,
+            ),
+            3 => format_rule(
+                &Selector {
+                    file: Some(FileSelector {
+                        pattern: site.file().into(),
+                        lines: Some((site.line(), site.line())),
+                    }),
+                    module: None,
+                    function: None,
+                },
+                false,
+            ),
             4 => alloc::format!("file \"*\" line \"{}\" +p; module \"*\" -p", site.line()),
             5 => {
                 let id = snapshot().rules[0].id;
@@ -194,22 +222,47 @@ fn command_separators_inside_quotes_are_preserved() {
 
 #[ktest]
 fn quoted_values_preserve_escapes_and_rule_replay() {
-    for function in [
-        "<Type as Trait>::method",
-        "path;with\nnewline\tand\rcarriage_return",
-        "path\\with\"quotes",
-        "函数 名称::method",
-        "",
-    ] {
-        let tokens = ["func".to_string(), function.to_string(), "+p".to_string()];
-        let command = normalize_command(&tokens);
+    for function in ["<Type as Trait>::method", "函数::method", ""] {
+        let selector = Selector {
+            file: None,
+            module: None,
+            function: Some(function.to_string()),
+        };
+        let command = format_rule(&selector, true);
         assert!(!command.contains(['\n', '\r', '\t']));
         assert_eq!(split_commands(&command).unwrap().len(), 1);
-        let Command::Add(selector, enabled, text) = parse(&command).unwrap() else {
+        let Command::Add(parsed, enabled, text) = parse(&command).unwrap() else {
             unreachable!()
         };
         assert!(enabled);
-        assert_eq!(selector.function.as_deref(), Some(function));
+        assert_eq!(parsed.function.as_deref(), Some(function));
+        assert_eq!(text, command);
+    }
+    for path in [
+        "dir with spaces/file.rs",
+        "path;with\nnewline\tand\rcarriage_return",
+        "path\\with\"quotes",
+        "",
+    ] {
+        let selector = Selector {
+            file: Some(FileSelector {
+                pattern: path.to_string(),
+                lines: None,
+            }),
+            module: None,
+            function: None,
+        };
+        let command = format_rule(&selector, true);
+        assert!(!command.contains(['\n', '\r', '\t']));
+        assert_eq!(split_commands(&command).unwrap().len(), 1);
+        let Command::Add(parsed, enabled, text) = parse(&command).unwrap() else {
+            unreachable!()
+        };
+        assert!(enabled);
+        assert_eq!(
+            parsed.file.as_ref().map(|file| file.pattern.as_str()),
+            Some(path)
+        );
         assert_eq!(text, command);
     }
     let Command::Add(selector, enabled, _) =
@@ -225,14 +278,31 @@ fn quoted_values_preserve_escapes_and_rule_replay() {
     assert_eq!(selector.function.as_deref(), Some("<T as U>::f"));
     assert_eq!(selector.file.unwrap().lines, Some((2, 9)));
     assert_eq!(
-        tokenize(r#"func "path\unknown" +p"#).unwrap()[1].value,
+        tokenize(r#"file "path\unknown" +p"#).unwrap()[1].value,
         "path\\unknown"
     );
-    assert!(tokenize("func \"trailing\\").is_err());
+    assert!(tokenize("file \"trailing\\").is_err());
     assert_eq!(
-        split_commands("func \"a;b\nc\" +p;\nclear").unwrap(),
-        ["func \"a;b\nc\" +p", "", "clear"]
+        split_commands("file \"a;b\nc\" +p;\nclear").unwrap(),
+        ["file \"a;b\nc\" +p", "", "clear"]
     );
+}
+
+#[ktest]
+fn normalized_length_limit_keeps_rules_replayable() {
+    // Raw unquoted input is exactly MAX_COMMAND_BYTES, but adding quotes
+    // during normalization pushes it over MAX_COMMAND_BYTES.
+    let prefix = "func ";
+    let suffix = " +p";
+    let padding = MAX_COMMAND_BYTES - prefix.len() - suffix.len();
+    let unquoted = format!("{prefix}{}{suffix}", "a".repeat(padding));
+    assert_eq!(unquoted.len(), MAX_COMMAND_BYTES);
+    assert!(matches!(parse(&unquoted), Err(ControlError::LimitExceeded)));
+
+    // Escaping backslashes expands the normalized command beyond the limit.
+    let escaped = format!("file {}{suffix}", "\\".repeat(MAX_COMMAND_BYTES / 2));
+    assert!(escaped.len() < MAX_COMMAND_BYTES);
+    assert!(matches!(parse(&escaped), Err(ControlError::LimitExceeded)));
 }
 
 #[ktest]
@@ -299,11 +369,14 @@ fn quoted_trait_selector_updates_only_matching_sites() {
             site.func().contains(" as ") && site.func().ends_with("FunctionSelectionProbe>::log")
         })
         .expect("the trait method must be registered with its full Rust name");
-    let command = normalize_command(&[
-        "func".to_string(),
-        site.func().to_string(),
-        "-p".to_string(),
-    ]);
+    let command = format_rule(
+        &Selector {
+            file: None,
+            module: None,
+            function: Some(site.func().to_string()),
+        },
+        false,
+    );
     write_control(&command).unwrap();
     assert!(!site.enabled());
     write_control(&command.replace("-p", "+p")).unwrap();

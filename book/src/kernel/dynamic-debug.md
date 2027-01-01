@@ -6,15 +6,15 @@ It lets you control individual `ostd::debug!` and
 
 ## Which messages are printed?
 
-- The compile-time maximum takes precedence. A rule cannot restore a call
-  removed at compile time.
+- The compile-time maximum takes precedence.
+  A rule cannot restore a call removed at compile time.
 - For each registered debug call, the last matching rule wins.
   `+p` enables the call even at global `info` or `error` level.
   `-p` skips the call and its format arguments even at global `debug` level.
 - Before initialization or when no rule matches, the global log level applies.
   Changing it with `ostd::log::try_set_max_level()` preserves explicit rules.
-- Other log levels and messages forwarded from the `log` crate follow global
-  filtering. `ostd::log_enabled!` also checks the global threshold only,
+- Other log levels and messages forwarded from the `log` crate follow global filtering.
+  `ostd::log_enabled!` also checks the global threshold only,
   so using it to guard a debug call can prevent `+p` from taking effect.
 
 ## Reading and writing rules
@@ -44,14 +44,14 @@ Line selectors accept a positive source line or an inclusive range.
 Bare `+p` and `-p` select all registered calls.
 Deleting a rule or clearing all rules recomputes the effective states.
 
-A write can contain multiple commands separated by newlines or semicolons
-outside double quotes. Selector values can be unquoted unless they contain
-whitespace, a semicolon or a double quote. In those cases, enclose the entire
-value in double quotes. Keep selector names and actions unquoted.
-Within quotes, `\"`, `\\`, `\n`, `\r` and `\t` represent a quote,
-backslash, newline, carriage return and tab. Other backslash sequences retain
-the backslash. Unquoted backslashes are literal. Unterminated quotes and
-trailing escapes inside quotes reject the entire write.
+A write can contain multiple commands separated by newlines or semicolons outside double quotes.
+Selector values can be unquoted unless they contain whitespace, a semicolon or a double quote.
+In those cases, enclose the entire value in double quotes.
+Keep selector names and actions unquoted.
+Within quotes, `\"`, `\\`, `\n`, `\r` and `\t` represent a quote, backslash, newline, carriage return and tab.
+Other backslash sequences retain the backslash.
+Unquoted backslashes are literal.
+Unterminated quotes and trailing escapes inside quotes reject the entire write.
 Displayed rules use normalized, replayable quoting and escaping.
 The whole write is validated before its rules are committed.
 Requests are limited to 4096 bytes and 1024 active rules.
