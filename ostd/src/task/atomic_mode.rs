@@ -29,6 +29,11 @@
 
 use core::sync::atomic::Ordering;
 
+/// Returns whether the current execution context forbids sleeping.
+pub(crate) fn is_atomic_mode() -> bool {
+    super::preempt::cpu_local::get_guard_count() != 0 || !crate::arch::irq::is_local_enabled()
+}
+
 /// Marks a function as one that might sleep.
 ///
 /// # Panics
@@ -36,9 +41,9 @@ use core::sync::atomic::Ordering;
 /// This function will panic if it is executed in [atomic mode][`crate::task::atomic_mode`].
 #[track_caller]
 pub fn might_sleep() {
-    let preempt_count = super::preempt::cpu_local::get_guard_count();
-    let is_local_irq_enabled = crate::arch::irq::is_local_enabled();
-    if preempt_count != 0 || !is_local_irq_enabled {
+    if is_atomic_mode() {
+        let preempt_count = super::preempt::cpu_local::get_guard_count();
+        let is_local_irq_enabled = crate::arch::irq::is_local_enabled();
         panic!(
             "This function might break atomic mode (preempt_count = {}, is_local_irq_enabled = {})",
             preempt_count, is_local_irq_enabled

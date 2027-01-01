@@ -3,6 +3,7 @@
 #![doc = include_str!("../README.md")]
 #![feature(alloc_error_handler)]
 #![feature(btree_cursors)]
+#![feature(const_type_name)]
 #![feature(core_intrinsics)]
 #![feature(linkage)]
 #![feature(min_specialization)]

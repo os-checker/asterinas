@@ -172,7 +172,7 @@ pub(crate) unsafe fn do_inter_processor_call(_trapframe: &TrapFrame) {
         // Drop the queue lock before invoking `call_fn` so callbacks that wait
         // on cross-CPU barriers cannot deadlock other CPUs enqueueing new IPIs.
         drop(queue);
-        crate::debug!(
+        crate::__dynamic_debug!(@software
             "Performing inter-processor call to {:#?} on CPU {:#?}",
             call_fn,
             this_cpu_id,
