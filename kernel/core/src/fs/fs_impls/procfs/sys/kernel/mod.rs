@@ -9,6 +9,7 @@ use crate::{
             ProcDir, StaticEntry,
             sys::kernel::{
                 cap_last_cap::CapLastCapFileOps,
+                dynamic_debug::DynamicDebugFileOps,
                 overflow_gid::OverflowGidFileOps,
                 overflow_uid::OverflowUidFileOps,
                 pid_max::PidMaxFileOps,
@@ -56,7 +57,7 @@ impl KernelDirOps {
         (
             "dynamic_debug",
             InodeType::File,
-            dynamic_debug::ControlFile::new_inode,
+            DynamicDebugFileOps::new_inode,
         ),
         ("domainname", InodeType::File, DomainnameFileOps::new_inode),
         ("hostname", InodeType::File, HostnameFileOps::new_inode),

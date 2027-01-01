@@ -46,12 +46,22 @@ pub struct Snapshot {
 /// A committed rule, identified by a monotonically allocated ID.
 #[derive(Clone)]
 pub struct Rule {
-    /// ID accepted by the delete command.
-    pub id: u64,
-    /// Normalized command that can be replayed.
-    pub command: String,
+    id: u64,
+    command: String,
     selector: Selector,
     enabled: bool,
+}
+
+impl Rule {
+    /// Returns the ID accepted by the delete command.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Returns the normalized command that can be replayed.
+    pub fn command(&self) -> &str {
+        &self.command
+    }
 }
 
 /// A snapshot of one logical call site's state.
@@ -94,7 +104,7 @@ struct FileSelector {
 }
 
 /// Immutable indexes for selecting debug sites by source metadata.
-struct DynamicDebug {
+struct SiteCatalog {
     sites: Box<[&'static Descriptor]>,
     files: SiteIndex,
     modules: SiteIndex,
@@ -106,7 +116,7 @@ type SiteIndex = BTreeMap<&'static str, Vec<SiteId>>;
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct SiteId(usize);
 
-impl DynamicDebug {
+impl SiteCatalog {
     fn new() -> Self {
         let mut sites = Vec::with_capacity(dynamic_debug::descriptors().count());
         sites.extend(dynamic_debug::descriptors());
@@ -168,10 +178,10 @@ impl DynamicDebug {
     }
 }
 
-static DYNAMIC_DEBUG: spin::Once<DynamicDebug> = spin::Once::new();
+static CATALOG: spin::Once<SiteCatalog> = spin::Once::new();
 
-fn catalog() -> &'static DynamicDebug {
-    DYNAMIC_DEBUG.call_once(DynamicDebug::new)
+fn catalog() -> &'static SiteCatalog {
+    CATALOG.call_once(SiteCatalog::new)
 }
 
 struct State {

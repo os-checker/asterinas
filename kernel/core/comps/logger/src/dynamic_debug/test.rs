@@ -81,7 +81,7 @@ fn indexed_updates_match_full_rule_replay() {
             ),
             4 => alloc::format!("file \"*\" line \"{}\" +p; module \"*\" -p", site.line()),
             5 => {
-                let id = snapshot().rules[0].id;
+                let id = snapshot().rules[0].id();
                 alloc::format!("delete {id}; func \"*\" +p")
             }
             6 => "file \"*\" -p; clear; module \"*\" +p".to_string(),
@@ -94,8 +94,8 @@ fn indexed_updates_match_full_rule_replay() {
                 let after = snapshot();
                 assert_eq!(before.rules.len(), after.rules.len());
                 for (before, after) in before.rules.iter().zip(&after.rules) {
-                    assert_eq!(before.id, after.id);
-                    assert_eq!(before.command, after.command);
+                    assert_eq!(before.id(), after.id());
+                    assert_eq!(before.command(), after.command());
                 }
                 for (before, after) in before.sites.iter().zip(&after.sites) {
                     assert_eq!(before.enabled, after.enabled);
@@ -402,8 +402,8 @@ fn quoted_trait_selector_updates_only_matching_sites() {
         let after = snapshot();
         assert_eq!(after.rules.len(), before.rules.len());
         for (old, new) in before.rules.iter().zip(&after.rules) {
-            assert_eq!(old.id, new.id);
-            assert_eq!(old.command, new.command);
+            assert_eq!(old.id(), new.id());
+            assert_eq!(old.command(), new.command());
         }
         for (old, new) in before.sites.iter().zip(&after.sites) {
             assert_eq!(old.enabled, new.enabled);

@@ -16,15 +16,15 @@ use crate::{
 };
 
 /// The privileged dynamic-debug control and per-open state snapshot.
-pub(super) struct ControlFile;
+pub(super) struct DynamicDebugFileOps;
 
-impl ControlFile {
+impl DynamicDebugFileOps {
     pub(super) fn new_inode(parent: Weak<dyn Inode>) -> Arc<dyn Inode> {
         ProcFile::new(Self, parent, mkmod!(u+rw))
     }
 }
 
-impl ProcFileOpsByHandle for ControlFile {
+impl ProcFileOpsByHandle for DynamicDebugFileOps {
     fn open(
         &self,
         access_mode: AccessMode,
@@ -35,7 +35,7 @@ impl ProcFileOpsByHandle for ControlFile {
             let mut text = String::new();
             use core::fmt::Write;
             for rule in snapshot.rules {
-                writeln!(text, "rule {} {}", rule.id, rule.command).unwrap();
+                writeln!(text, "rule {} {}", rule.id(), rule.command()).unwrap();
             }
             for site in snapshot.sites {
                 let descriptor = site.descriptor;
@@ -54,19 +54,19 @@ impl ProcFileOpsByHandle for ControlFile {
         } else {
             None
         };
-        Ok(Box::new(ControlFileOps(snapshot)))
+        Ok(Box::new(DynamicDebugHandle(snapshot)))
     }
 }
 
-struct ControlFileOps(Option<String>);
+struct DynamicDebugHandle(Option<String>);
 
-impl Pollable for ControlFileOps {
+impl Pollable for DynamicDebugHandle {
     fn poll(&self, mask: IoEvents, _poller: Option<&mut PollHandle>) -> IoEvents {
         (IoEvents::IN | IoEvents::OUT) & mask
     }
 }
 
-impl FileOps for ControlFileOps {
+impl FileOps for DynamicDebugHandle {
     fn read_at(
         &self,
         offset: usize,
@@ -119,7 +119,7 @@ impl FileOps for ControlFileOps {
     }
 }
 
-impl PerOpenFileOps for ControlFileOps {
+impl PerOpenFileOps for DynamicDebugHandle {
     fn check_seekable(&self) -> Result<()> {
         Ok(())
     }
