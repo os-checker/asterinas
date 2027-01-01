@@ -7,6 +7,19 @@ use ostd::prelude::*;
 use super::*;
 
 #[ktest]
+fn policy_registration_is_exclusive() {
+    init();
+    assert!(dynamic_debug::register_level_updater(|_| Err(UpdateError::Unavailable)).is_none());
+    let original = ostd::log::max_level();
+    write_control("clear; -p").unwrap();
+    ostd::log::try_set_max_level(LevelFilter::Debug).unwrap();
+    assert!(snapshot().sites.iter().all(|site| !site.enabled));
+    write_control("clear").unwrap();
+    assert!(snapshot().sites.iter().all(|site| site.enabled));
+    ostd::log::try_set_max_level(original).unwrap();
+}
+
+#[ktest]
 fn indexed_updates_match_full_rule_replay() {
     assert!(dynamic_debug::is_ready());
     init();

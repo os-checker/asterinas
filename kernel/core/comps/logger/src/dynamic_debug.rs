@@ -7,7 +7,7 @@ use alloc::{boxed::Box, collections::BTreeMap, string::String, vec::Vec};
 use ostd::{
     log::{
         Level, LevelFilter,
-        dynamic_debug::{self, Descriptor, Update, UpdateError},
+        dynamic_debug::{self, Descriptor, PolicyHandle, Update, UpdateError},
     },
     sync::Mutex,
 };
@@ -470,7 +470,7 @@ fn apply_rules(rules: &[Rule], level: LevelFilter) -> Result<(), UpdateError> {
             (enabled != site.enabled()).then(|| Update::new(site, enabled))
         })
         .collect();
-    dynamic_debug::apply(&updates)
+    policy()?.apply(&updates, Some(level))
 }
 
 fn stage_rule_addition(
@@ -547,7 +547,7 @@ pub fn write_control(input: &str) -> Result<(), ControlError> {
         // Allocate before changing code. Publication below cannot allocate or
         // fail after the backend has committed the requested effective states.
         state.rules.reserve(1);
-        dynamic_debug::apply(&updates)?;
+        policy()?.apply(&updates, None)?;
         state.rules.push(rule);
         state.next_id = next_id;
         return Ok(());
@@ -597,7 +597,7 @@ pub fn write_control(input: &str) -> Result<(), ControlError> {
             (site.enabled() != enabled).then(|| Update::new(site, enabled))
         })
         .collect();
-    dynamic_debug::apply(&updates)?;
+    policy()?.apply(&updates, None)?;
     state.rules = candidate;
     state.next_id = next_id;
     Ok(())
@@ -629,13 +629,20 @@ pub fn snapshot() -> Snapshot {
 fn set_level(level: LevelFilter) -> Result<(), UpdateError> {
     dynamic_debug::check_update_context()?;
     let state = STATE.lock();
-    apply_rules(&state.rules, level)?;
-    ostd::log::commit_max_level(level);
-    Ok(())
+    apply_rules(&state.rules, level)
+}
+
+static POLICY: spin::Once<PolicyHandle> = spin::Once::new();
+
+fn policy() -> Result<&'static PolicyHandle, UpdateError> {
+    POLICY.get().ok_or(UpdateError::Unavailable)
 }
 
 pub(super) fn init() {
-    dynamic_debug::register_level_updater(set_level);
+    POLICY.call_once(|| {
+        dynamic_debug::register_level_updater(set_level)
+            .expect("a dynamic debug policy manager is already registered")
+    });
 }
 
 fn glob(pattern: &str, value: &str) -> bool {

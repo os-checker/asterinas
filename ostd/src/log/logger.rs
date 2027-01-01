@@ -201,8 +201,7 @@ pub fn try_set_max_level(filter: LevelFilter) -> Result<(), super::dynamic_debug
 }
 
 /// Publishes a threshold after the rule manager has synchronized call sites.
-#[doc(hidden)]
-pub fn commit_max_level(filter: LevelFilter) {
+pub(super) fn commit_max_level(filter: LevelFilter) {
     DYNAMIC_MAX_LEVEL.store(filter as u8, Ordering::Relaxed);
     sync_log_crate_max_level(filter);
 }

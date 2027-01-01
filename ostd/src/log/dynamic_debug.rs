@@ -141,7 +141,7 @@ pub enum UpdateError {
 }
 
 static READY: AtomicBool = AtomicBool::new(false);
-static CONTROL: Mutex<()> = Mutex::new(());
+static CONTROL: Mutex<Option<LevelUpdater>> = Mutex::new(None);
 // Inventory is complete before initialization. Keep pointer ordering private to
 // the control path so membership checks never scan the directory per update.
 static DIRECTORY: spin::Once<Vec<&'static Descriptor>> = spin::Once::new();
@@ -159,16 +159,28 @@ pub fn is_ready() -> bool {
     READY.load(Ordering::Acquire)
 }
 
-/// Applies a batch and publishes effective states only after backend success.
-///
-/// The caller must not hold locks used by logging or interrupt handlers.
-pub fn apply(updates: &[Update]) -> Result<(), UpdateError> {
-    if !is_ready() {
-        return Err(UpdateError::Unavailable);
+/// Exclusive authority to commit the registered manager's logging policy.
+pub struct PolicyHandle {
+    _private: (),
+}
+
+impl PolicyHandle {
+    /// Applies site changes and publishes an optional global level only on success.
+    ///
+    /// The manager must serialize rule changes and compute all affected sites
+    /// using the new level. Do not hold locks used by logging or IRQ handlers.
+    pub fn apply(&self, updates: &[Update], level: Option<LevelFilter>) -> Result<(), UpdateError> {
+        if !is_ready() {
+            return Err(UpdateError::Unavailable);
+        }
+        check_update_context()?;
+        let _control = CONTROL.lock();
+        apply_inner(updates)?;
+        if let Some(level) = level {
+            super::logger::commit_max_level(level);
+        }
+        Ok(())
     }
-    check_update_context()?;
-    let _control = CONTROL.lock();
-    apply_inner(updates)
 }
 
 /// Rejects contexts that cannot participate in an update transaction.
@@ -244,29 +256,35 @@ pub fn init() {
 
 /// Callback used to recompute rule-derived states when the global level changes.
 pub type LevelUpdater = fn(LevelFilter) -> Result<(), UpdateError>;
-static LEVEL_UPDATER: spin::Once<LevelUpdater> = spin::Once::new();
 
-/// Installs the rule manager's global-level transaction callback.
-pub fn register_level_updater(updater: LevelUpdater) {
-    LEVEL_UPDATER.call_once(|| updater);
+/// Registers the kernel's rule manager during initialization.
+///
+/// Only the first registration receives the handle. Registration shares the
+/// control lock with standalone updates so none can bypass the new manager.
+pub fn register_level_updater(updater: LevelUpdater) -> Option<PolicyHandle> {
+    let mut manager = CONTROL.lock();
+    if manager.is_some() {
+        return None;
+    }
+    *manager = Some(updater);
+    Some(PolicyHandle { _private: () })
 }
 
 pub(crate) fn update_level(level: LevelFilter) -> Result<(), UpdateError> {
-    if !is_ready() {
-        return Ok(());
+    check_update_context()?;
+    let manager = CONTROL.lock();
+    if let Some(updater) = *manager {
+        // The manager takes its policy lock before reacquiring CONTROL.
+        drop(manager);
+        return updater(level);
     }
-    if let Some(updater) = LEVEL_UPDATER.get() {
-        updater(level)
-    } else {
-        check_update_context()?;
-        let _control = CONTROL.lock();
-        let updates: Vec<_> = descriptors()
-            .map(|site| Update::new(site, level.is_enabled(Level::Debug)))
-            .collect();
-        apply_inner(&updates)?;
-        super::commit_max_level(level);
-        Ok(())
-    }
+
+    let updates: Vec<_> = descriptors()
+        .map(|site| Update::new(site, level.is_enabled(Level::Debug)))
+        .collect();
+    apply_inner(&updates)?;
+    super::logger::commit_max_level(level);
+    Ok(())
 }
 
 #[doc(hidden)]
@@ -327,6 +345,12 @@ mod test {
 
     use super::*;
     use crate::prelude::*;
+
+    const POLICY: PolicyHandle = PolicyHandle { _private: () };
+
+    fn apply(updates: &[Update]) -> Result<(), UpdateError> {
+        POLICY.apply(updates, None)
+    }
 
     static ARGUMENT_EVALUATIONS: AtomicUsize = AtomicUsize::new(0);
 
@@ -408,6 +432,20 @@ mod test {
         inline_site::<u16>();
         assert_eq!(ARGUMENT_EVALUATIONS.load(Ordering::Relaxed), before + 2);
         apply(&[Update::new(site, initial)]).unwrap();
+    }
+
+    #[ktest]
+    fn failed_policy_update_preserves_level() {
+        static UNREGISTERED: Descriptor = Descriptor::new("test", "test", 1, "test", None);
+        let original = crate::log::max_level();
+        let level = if original == LevelFilter::Debug {
+            LevelFilter::Info
+        } else {
+            LevelFilter::Debug
+        };
+        let result = POLICY.apply(&[Update::new(&UNREGISTERED, true)], Some(level));
+        assert_eq!(result, Err(UpdateError::InvalidDescriptor));
+        assert_eq!(crate::log::max_level(), original);
     }
 
     #[ktest]
